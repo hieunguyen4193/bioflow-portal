@@ -98,6 +98,16 @@ Long analyses (DGE with MAST or DESeq2, Sub-cluster, Re-cluster, Module Score, P
 - Species is detected from gene-name casing (mostly uppercase means human) and can be overridden.
 - The HTML report opens in the page, with "Open in new tab" and "Download HTML".
 
+### Publication figures
+The plots in the browser are for exploring. For a paper, every plot (UMAP, Feature, Violin, Box, Module Score views, the DGE gene panels and volcano plot, and the Pathway dot plot) has a **Publication figure (R)** button. It opens a dialog for:
+
+- **Size**: width × height in mm, cm or inches, with single-column (89 mm), 1.5-column (120 mm) and double-column (183 mm) presets.
+- **Resolution**: 300, 600, 1200 or a custom dpi.
+- **Format**: PDF (vector, fonts embedded), SVG (vector, text stays editable text), TIFF (LZW) or PNG.
+- **Typography and layout**: font size in pt, Helvetica/Arial or Times, legend position, panel columns, point size, colour palette (the web colours, the ggplot2 default, or colour-blind-safe Okabe–Ito), title.
+
+The figure is rendered by `backend/app/r_scripts/render_figure.R` (ggplot2) in the R pipeline container from every cell; the web view subsamples large datasets, the figure does not. In vector output the cell dots are embedded as one image at the chosen dpi (ggrastr) while axes, text and legends stay vector, so files stay small and open quickly in Illustrator; untick "Rasterise dots" for fully vector points. The dialog remembers your last format, dpi and font settings per browser.
+
 ---
 
 ## Presets

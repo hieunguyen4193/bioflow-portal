@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Plot from 'react-plotly.js'
 import toast from 'react-hot-toast'
 import { uploadRds, getGeneExpression, startDGE, getDgeStatus, cancelDGE, listDgeCache, loadDgeCacheEntry, deleteDgeCacheEntry, listPresets, loadPreset, presetDownloadUrl, startPathwayAnalysis, getPathwayResult, cancelPathwayAnalysis, startCellChat, getCellChatStatus, cancelCellChat, getCacheStatus, startCacheBuild, listExprCache, deleteExprCache, startSubcluster, getSubclusterStatus, cancelSubcluster, listSubclusterCache, loadSubclusterCacheEntry, deleteSubclusterCacheEntry, downloadSubclusterRds, saveSubclusterAsPreset, fetchCellChatReport, startModuleScore, getModuleScoreStatus, cancelModuleScore, startRecluster, getReclusterStatus, cancelRecluster, listPathwayCache, loadPathwayCacheEntry, deletePathwayCacheEntry, listRemote, startRemoteLoad, getRemoteLoadStatus, cancelRemoteLoad, listDatahubProducts, DatahubProducts, DatahubProduct, DatahubS3Target, RemoteCreds, RemoteListing, RemoteLoadStatus, SeuratMeta, DGEResult, DgeCacheEntry, PresetProject, SubclusterResult, SubclusterCacheEntry, SubclusterIntegration, ReclusterResult, PathwayCacheEntry, ExprCacheEntry } from '../api/explore'
+import { RFigureButton, buildEmbeddingSpec, buildFeatureSpec, buildDistributionSpec, buildHeatmapSpec, buildVolcanoSpec, buildDotplotSpec } from '../components/RFigureExport'
 
 // ── Colour scales ──────────────────────────────────────────────────────────────
 const CAT_COLORS = [
@@ -445,6 +446,17 @@ function UMAPTab({ meta, reduction, colorBy, splitBy, selectedClusters }: any) {
           className="px-3 py-2 text-sm border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-600 disabled:opacity-50">
           {pdfExporting ? 'Exporting…' : '↓ Download PDF (vector)'}
         </button>
+        <RFigureButton build={() => {
+          const idx = red.cells.map((_: string, i: number) => i).filter((i: number) => mask[i])
+          return buildEmbeddingSpec({
+            reduction,
+            x: idx.map((i: number) => red.x[i]), y: idx.map((i: number) => red.y[i]),
+            group: idx.map((i: number) => String(colorVals[i])),
+            split: splitBy ? idx.map((i: number) => String(splitMeta[i])) : null,
+            colors: colorMap, legendTitle: colorBy, title: `${reduction} — ${colorBy}`,
+            filename: `UMAP_${reduction}_${colorBy}${splitBy ? `_split_${splitBy}` : ''}`,
+          })
+        }} />
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${gridCols}, ${panelW}px)`, gap: 12 }}>
         {splitGroups.map(makePlot)}
@@ -709,6 +721,21 @@ function FeaturePlotTab({ meta, reduction, assay, slot, selectedClusters, colorB
             {pdfExporting ? 'Exporting…' : '↓ Download PDF (vector)'}
           </button>
         )}
+        {validGenes.length > 0 && (
+          <RFigureButton build={() => {
+            if (!exprData || !red) return null
+            const idxMap = Object.fromEntries(cells.map((c: string, i: number) => [c, i]))
+            const colorVals = meta.metadata[colorBy] ?? []
+            return buildFeatureSpec({
+              reduction, x: red.x, y: red.y,
+              features: Object.fromEntries(validGenes.map(g =>
+                [g, red.cells.map((c: string) => exprData[g][idxMap[c]] ?? 0)])),
+              split: isSplit ? splitMeta : null,
+              labelGroup: red.cells.map((c: string) => String(colorVals[metaIndex[c]] ?? '')),
+              filename: `FeaturePlot_${validGenes.join('_')}${isSplit ? `_split_${splitBy}` : ''}`,
+            })
+          }} />
+        )}
         <CacheBuildButton sessionId={sessionId} assay={assay} slot={slot} />
       </div>
 
@@ -880,6 +907,22 @@ function DistributionPlotTab({ meta, assay, slot, selectedClusters, colorBy, spl
             className="px-3 py-2 text-sm border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-600 disabled:opacity-50">
             {pdfExporting ? 'Exporting…' : '↓ Download PDF (vector)'}
           </button>
+        )}
+        {validGenes.length > 0 && (
+          <RFigureButton build={() => {
+            if (!exprData) return null
+            const idxMap = Object.fromEntries(cells.map((c: string, i: number) => [c, i]))
+            return buildDistributionSpec({
+              kind: plotType === 'box' ? 'box' : 'violin',
+              group: meta.cells.map((_: string, i: number) => String(colorVals[i] ?? '')), groupLevels: groups,
+              features: Object.fromEntries(validGenes.map(g =>
+                [g, meta.cells.map((c: string) => exprData[g][idxMap[c]] ?? 0)])),
+              split: splitBy ? splitVals : null, splitTitle: splitBy || '',
+              colors: colorMap, splitColors: splitColors,
+              xLabel: colorBy, yLabel: 'Expression',
+              filename: `${filenamePrefix}_${validGenes.join('_')}${splitBy ? `_split_${splitBy}` : ''}`,
+            })
+          }} />
         )}
         <CacheBuildButton sessionId={sessionId} assay={assay} slot={slot} />
       </div>
@@ -1185,10 +1228,17 @@ function ModuleScoreTab({ meta, reduction, assay, colorBy, sessionId }: any) {
           <div className="p-4 space-y-3">
             {subTab === 'heatmap' && heatmapData && (
               <>
-                <button onClick={handleDownloadHeatmapPdf}
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-600">
-                  ↓ Download PDF (vector)
-                </button>
+                <div className="flex items-center gap-3">
+                  <button onClick={handleDownloadHeatmapPdf}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-600">
+                    ↓ Download PDF (vector)
+                  </button>
+                  <RFigureButton build={() => buildHeatmapSpec({
+                    rows: modules, cols: heatmapData.clusters, z: heatmapData.matrix,
+                    xLabel: colorBy, yLabel: 'Module', legendTitle: 'z-score',
+                    filename: `ModuleScore_Heatmap_${colorBy}`,
+                  })} />
+                </div>
                 <Plot data={[{
                   type: 'heatmap' as const, x: heatmapData.clusters, y: modules, z: heatmapData.matrix,
                   colorscale: 'RdBu', reversescale: true, zmid: 0, colorbar: { title: 'z-score', thickness: 12 },
@@ -1205,19 +1255,51 @@ function ModuleScoreTab({ meta, reduction, assay, colorBy, sessionId }: any) {
             )}
             {subTab === 'feature' && selectedModules.length > 0 && (
               <>
-                <button onClick={handleDownloadFeaturePdf}
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-600">
-                  ↓ Download PDF (vector)
-                </button>
+                <div className="flex items-center gap-3">
+                  <button onClick={handleDownloadFeaturePdf}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-600">
+                    ↓ Download PDF (vector)
+                  </button>
+                  <RFigureButton build={() => {
+                    if (!exprData || !red) return null
+                    const idxMap = Object.fromEntries(cells.map((c, i) => [c, i]))
+                    const metaIndex = Object.fromEntries(meta.cells.map((c: string, i: number) => [c, i]))
+                    const colorVals = meta.metadata[colorBy] ?? []
+                    return buildFeatureSpec({
+                      reduction, x: red.x, y: red.y,
+                      features: Object.fromEntries(selectedModules.map(m =>
+                        [m, red.cells.map((c: string) => exprData[m][idxMap[c]] ?? 0)])),
+                      labelGroup: red.cells.map((c: string) => String(colorVals[metaIndex[c]] ?? '')),
+                      legendTitle: 'Module score',
+                      filename: `ModuleScore_FeaturePlot_${selectedModules.join('_')}`,
+                    })
+                  }} />
+                </div>
                 {featureSection}
               </>
             )}
             {subTab === 'violin' && selectedModules.length > 0 && (
               <>
-                <button onClick={handleDownloadViolinPdf}
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-600">
-                  ↓ Download PDF (vector)
-                </button>
+                <div className="flex items-center gap-3">
+                  <button onClick={handleDownloadViolinPdf}
+                    className="px-3 py-2 text-sm border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-600">
+                    ↓ Download PDF (vector)
+                  </button>
+                  <RFigureButton build={() => {
+                    if (!exprData) return null
+                    const idxMap = Object.fromEntries(cells.map((c, i) => [c, i]))
+                    const colorVals: string[] = meta.metadata[colorBy] ?? []
+                    return buildDistributionSpec({
+                      kind: 'violin',
+                      group: meta.cells.map((_: string, i: number) => String(colorVals[i] ?? '')),
+                      groupLevels: [...new Set(colorVals)] as string[],
+                      features: Object.fromEntries(selectedModules.map(m =>
+                        [m, meta.cells.map((c: string) => exprData[m][idxMap[c]] ?? 0)])),
+                      colors: catColorMap(colorVals), xLabel: colorBy, yLabel: 'Module score',
+                      filename: `ModuleScore_ViolinPlot_${selectedModules.join('_')}`,
+                    })
+                  }} />
+                </div>
                 {violinSection}
               </>
             )}
@@ -1334,10 +1416,22 @@ function DgeFeaturePlotPanel({ meta, reduction, assay, slot, sessionId, genes }:
           Top {genes.length} upregulated genes by log2FC: <span className="font-mono">{genes.join(', ')}</span>
         </p>
         {validGenes.length > 0 && (
-          <button onClick={handleDownloadPdf} disabled={pdfExporting}
-            className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-600 disabled:opacity-50 whitespace-nowrap">
-            {pdfExporting ? 'Exporting…' : '↓ Download PDF (vector)'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button onClick={handleDownloadPdf} disabled={pdfExporting}
+              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-600 disabled:opacity-50 whitespace-nowrap">
+              {pdfExporting ? 'Exporting…' : '↓ Download PDF (vector)'}
+            </button>
+            <RFigureButton small build={() => {
+              if (!exprData || !red) return null
+              const idxMap = Object.fromEntries(cells.map((c: string, i: number) => [c, i]))
+              return buildFeatureSpec({
+                reduction, x: red.x, y: red.y,
+                features: Object.fromEntries(validGenes.map(g =>
+                  [g, red.cells.map((c: string) => exprData[g][idxMap[c]] ?? 0)])),
+                filename: `FeaturePlot_${validGenes.join('_')}`,
+              })
+            }} />
+          </div>
         )}
       </div>
       {loading && <p className="text-sm text-slate-400">Loading expression…</p>}
@@ -1434,10 +1528,24 @@ function DgeDistributionPlotPanel({ meta, assay, slot, colorBy, sessionId, genes
           Top {genes.length} upregulated genes by log2FC: <span className="font-mono">{genes.join(', ')}</span>
         </p>
         {validGenes.length > 0 && (
-          <button onClick={handleDownloadPdf} disabled={pdfExporting}
-            className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-600 disabled:opacity-50 whitespace-nowrap">
-            {pdfExporting ? 'Exporting…' : '↓ Download PDF (vector)'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button onClick={handleDownloadPdf} disabled={pdfExporting}
+              className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg hover:bg-slate-50 text-slate-600 disabled:opacity-50 whitespace-nowrap">
+              {pdfExporting ? 'Exporting…' : '↓ Download PDF (vector)'}
+            </button>
+            <RFigureButton small build={() => {
+              if (!exprData) return null
+              const idxMap = Object.fromEntries(cells.map((c: string, i: number) => [c, i]))
+              return buildDistributionSpec({
+                kind: plotType === 'box' ? 'box' : 'violin',
+                group: meta.cells.map((_: string, i: number) => String(colorVals[i] ?? '')), groupLevels: groups,
+                features: Object.fromEntries(validGenes.map(g =>
+                  [g, meta.cells.map((c: string) => exprData[g][idxMap[c]] ?? 0)])),
+                colors: colorMap, xLabel: colorBy, yLabel: 'Expression',
+                filename: `${filenamePrefix}_${validGenes.join('_')}`,
+              })
+            }} />
+          </div>
         )}
       </div>
       {loading && <p className="text-sm text-slate-400">Loading expression…</p>}
@@ -2001,9 +2109,19 @@ function DGETab({ meta, assay, slot, colorBy, sessionId, mode, reduction, onDgeC
                 try { await downloadPlotGridPdf(['volcano'], 1, 950, 750, volcanoRefs, 'DGE') }
                 catch (e: any) { toast.error(`PDF export failed: ${e?.message ?? e}`) }
               }}
-                className="text-xs border border-slate-300 rounded px-2 py-1 text-slate-600 hover:bg-slate-50">
+                className="text-xs border border-slate-300 rounded px-2 py-1 text-slate-600 hover:bg-slate-50 ml-auto mr-2">
                 ↓ Download PDF (vector)
               </button>
+              <RFigureButton small build={() => {
+                const g1 = ident1.join(', ') || 'Group 1'
+                const g2 = ident2.join(', ') || 'rest'
+                return buildVolcanoSpec({
+                  gene: allRows.map((r: any) => String(r.gene)), log2fc: x, neglog10p: y,
+                  label: [...top10up, ...top10down].map((r: any) => String(r.gene)),
+                  upLabel: `Up in ${g1}`, downLabel: `Up in ${g2}`,
+                  title: `${g1} vs ${g2}`, filename: `Volcano_${g1}_vs_${g2}`,
+                })
+              }} />
             </div>
             <Plot
               onInitialized={(_: any, gd: any) => { volcanoRefs.current['volcano'] = gd }}
@@ -3636,6 +3754,12 @@ function PathwayDotplot({ rows, label }: { rows: Record<string, unknown>[]; labe
           className="px-3 py-1.5 text-xs border border-slate-300 rounded hover:bg-slate-50 text-slate-600 flex items-center gap-1">
           ↓ Download PDF (300 dpi)
         </button>
+        <span className="ml-2" />
+        <RFigureButton small build={() => buildDotplotSpec({
+          term: labels, x, size: counts, color: padj,
+          xLabel, sizeLabel, colorLabel: adjCol,
+          title: label, filename: safeLabel,
+        })} />
       </div>
     <Plot
       onInitialized={(_, gd) => { graphDivRef.current = gd }}
@@ -5186,6 +5310,7 @@ function GuideTab() {
         { label: 'Subset', text: 'Only cells in the selected cluster subset are shown.' },
         { label: 'Split by', text: 'With "Also apply to Feature / Violin / Box plots" ticked in the sidebar, each gene gets one row with one panel per split-by category. Axes and the colour scale are shared within a row so the panels can be compared directly.' },
         { label: 'Download PDF', text: 'Exports all gene panels tiled onto a single vector PDF page (like ggsave() in R) — paths stay fully editable when opened in Illustrator, unlike a flattened screenshot.' },
+        { label: 'Publication figure (R)', text: 'Renders the same plot in R (ggplot2) on the server from all cells, at the width, height, dpi and format you choose (PDF/SVG/TIFF/PNG). Use this for papers; the web plot is for exploring.' },
       ],
     },
     {
@@ -5198,6 +5323,7 @@ function GuideTab() {
         { label: 'Subset', text: 'Restricts which clusters appear on the x-axis.' },
         { label: 'Split by', text: 'With "Also apply to Feature / Violin / Box plots" ticked in the sidebar, every cluster shows one body per split-by category side by side, coloured by that category (like VlnPlot(split.by = ...)).' },
         { label: 'Download PDF', text: 'Exports all gene panels tiled onto a single vector PDF page (like ggsave() in R) — paths stay fully editable when opened in Illustrator, unlike a flattened screenshot.' },
+        { label: 'Publication figure (R)', text: 'Renders the same plot in R (ggplot2) on the server from all cells, at the width, height, dpi and format you choose (PDF/SVG/TIFF/PNG). Use this for papers; the web plot is for exploring.' },
       ],
     },
     {
@@ -5210,6 +5336,7 @@ function GuideTab() {
         { label: 'Subset', text: 'Restricts which clusters appear on the x-axis.' },
         { label: 'Split by', text: 'With "Also apply to Feature / Violin / Box plots" ticked in the sidebar, every cluster shows one body per split-by category side by side, coloured by that category (like VlnPlot(split.by = ...)).' },
         { label: 'Download PDF', text: 'Exports all gene panels tiled onto a single vector PDF page (like ggsave() in R) — paths stay fully editable when opened in Illustrator, unlike a flattened screenshot.' },
+        { label: 'Publication figure (R)', text: 'Renders the same plot in R (ggplot2) on the server from all cells, at the width, height, dpi and format you choose (PDF/SVG/TIFF/PNG). Use this for papers; the web plot is for exploring.' },
       ],
     },
     {

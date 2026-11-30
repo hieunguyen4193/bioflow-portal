@@ -557,3 +557,56 @@ export async function fetchCellChatReport(task_id: string): Promise<Blob> {
   const { data } = await api.get(`/explore/cellchat/html/${task_id}`, { responseType: 'blob' })
   return data
 }
+
+// ── Publication figures (rendered in R) ───────────────────────────────────────
+// The Plotly views are for exploration; a figure for a paper is rendered by
+// R/ggplot2 on the server (render_figure.R) at an exact size and resolution.
+export type FigurePlotType = 'embedding' | 'feature' | 'distribution' | 'heatmap' | 'volcano' | 'dotplot'
+export type FigureFormat = 'pdf' | 'svg' | 'png' | 'tiff'
+
+export interface FigureOptions {
+  format:          FigureFormat
+  width:           number
+  height:          number
+  units:           'mm' | 'cm' | 'in'
+  dpi:             number
+  base_size:       number
+  font:            'sans' | 'serif'
+  point_size:      number | null
+  raster:          boolean
+  ncol:            number | null
+  show_title:      boolean
+  legend_position: 'right' | 'bottom' | 'top' | 'left' | 'none'
+  legend_text_size: number | null   // null = font size - 1
+  legend_key_scale: number
+  legend_ncol:      number | null   // null = auto
+  label_groups:    boolean
+  palette:         'web' | 'hue' | 'okabe_ito'
+}
+
+export async function renderFigure(body: {
+  plot_type: FigurePlotType
+  title:     string
+  filename:  string
+  data:      Record<string, unknown>
+  options:   FigureOptions
+}): Promise<void> {
+  let data: Blob
+  try {
+    ({ data } = await api.post('/explore/figure', body, { responseType: 'blob', timeout: 360000 }))
+  } catch (e: any) {
+    // With responseType 'blob' the error body is a Blob too; surface the
+    // server's JSON `detail` instead of "[object Blob]".
+    const blob = e?.response?.data
+    if (blob instanceof Blob) {
+      try { e.response.data = JSON.parse(await blob.text()) } catch { /* not JSON */ }
+    }
+    throw e
+  }
+  const url = URL.createObjectURL(data)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${body.filename}.${body.options.format}`
+  a.click()
+  URL.revokeObjectURL(url)
+}
