@@ -73,6 +73,8 @@ Long analyses (DGE with MAST or DESeq2, Sub-cluster, Re-cluster, Module Score, P
 - Optional removal of TCR/BCR V(D)J gene families.
 - On the `SCT` assay, `PrepSCTFindMarkers` runs on the full object before any subsetting, so DGE — Condition2 works on integrated SCT data.
 - Results of DGE — Conditions and DGE — Condition2 are offered to the Pathway tab.
+- **Volcano plot** (Conditions, Condition2): every tested gene, non-significant ones in grey, the cut-offs as dashed lines, up/down counts in the legend; labels the most significant genes per side plus any genes you type in.
+- **Top markers per cluster** (Clusters): the top N markers of every cluster as a Seurat-style dot plot (percent expressing × scaled mean expression) or a heatmap of scaled means, computed on the server over every cell (`POST /explore/gene-summary`).
 
 ### Sub-cluster
 - Uses the sidebar's "Colour by" column and "Subset clusters" checkboxes as the selection.
@@ -99,12 +101,15 @@ Long analyses (DGE with MAST or DESeq2, Sub-cluster, Re-cluster, Module Score, P
 - The HTML report opens in the page, with "Open in new tab" and "Download HTML".
 
 ### Publication figures
-The plots in the browser are for exploring. For a paper, every plot (UMAP, Feature, Violin, Box, Module Score views, the DGE gene panels and volcano plot, and the Pathway dot plot) has a **Publication figure (R)** button. It opens a dialog for:
+The plots in the browser are for exploring. For a paper, every plot (UMAP, Feature, Violin, Box, Module Score views, the DGE gene panels, volcano plot, marker dot plot and heatmap, and the Pathway dot plot) has a **Publication figure (R)** button. It opens a dialog for:
 
 - **Size**: width × height in mm, cm or inches, with single-column (89 mm), 1.5-column (120 mm) and double-column (183 mm) presets.
 - **Resolution**: 300, 600, 1200 or a custom dpi.
 - **Format**: PDF (vector, fonts embedded), SVG (vector, text stays editable text), TIFF (LZW) or PNG.
-- **Typography and layout**: font size in pt, Helvetica/Arial or Times, legend position, panel columns, point size, colour palette (the web colours, the ggplot2 default, or colour-blind-safe Okabe–Ito), title.
+- **Typography and layout**: font size in pt (default 8 pt titles, 7 pt labels), Helvetica/Arial or Times, panel columns, point size, colour palette (ggplot2/Seurat default, the web colours, or colour-blind-safe Okabe–Ito), title.
+- **Legend**: position, text size, key size and number of columns.
+
+Default sizes snap to journal column widths (89, 120 or 183 mm).
 
 The figure is rendered by `backend/app/r_scripts/render_figure.R` (ggplot2) in the R pipeline container from every cell; the web view subsamples large datasets, the figure does not. In vector output the cell dots are embedded as one image at the chosen dpi (ggrastr) while axes, text and legends stay vector, so files stay small and open quickly in Illustrator; untick "Rasterise dots" for fully vector points. The dialog remembers your last format, dpi and font settings per browser.
 

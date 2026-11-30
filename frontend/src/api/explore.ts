@@ -137,6 +137,35 @@ export async function getGeneExpression(
   return data
 }
 
+// Per-group statistics for a list of genes (Seurat DotPlot): mean expression,
+// percent of cells expressing, and per-gene z-score clipped to +-2.5. Matrices
+// are genes x levels. `groups` are codes into `levels`, one per metadata cell.
+export interface GeneSummary {
+  genes: string[]; levels: string[]; n_cells: number[]
+  avg: (number | null)[][]; pct: (number | null)[][]; z: (number | null)[][]
+}
+
+export async function getGeneSummary(p: {
+  session_id: string; genes: string[]; assay: string; slot: string
+  cells: string[]; groups: number[]; levels: string[]
+}): Promise<GeneSummary> {
+  const n = p.cells.length
+  const probe: Record<number, string> = {}
+  for (const i of [0, Math.floor(n / 3), Math.floor(n / 2), Math.floor((2 * n) / 3), n - 1])
+    if (i >= 0 && i < n) probe[i] = p.cells[i]
+  const body = { session_id: p.session_id, genes: p.genes, assay: p.assay, slot: p.slot,
+                 groups: p.groups, levels: p.levels, probe }
+  try {
+    const { data } = await api.post<GeneSummary>('/explore/gene-summary', body, { timeout: 330000 })
+    return data
+  } catch (e: any) {
+    // The expression matrix stores cells in another order: send the names.
+    if (e.response?.status !== 409) throw e
+    const { data } = await api.post<GeneSummary>('/explore/gene-summary', { ...body, cells: p.cells }, { timeout: 330000 })
+    return data
+  }
+}
+
 export interface DGEResult {
   markers:      Record<string, unknown>[]
   excluded_tcr: string[]
@@ -561,7 +590,7 @@ export async function fetchCellChatReport(task_id: string): Promise<Blob> {
 // ── Publication figures (rendered in R) ───────────────────────────────────────
 // The Plotly views are for exploration; a figure for a paper is rendered by
 // R/ggplot2 on the server (render_figure.R) at an exact size and resolution.
-export type FigurePlotType = 'embedding' | 'feature' | 'distribution' | 'heatmap' | 'volcano' | 'dotplot'
+export type FigurePlotType = 'embedding' | 'feature' | 'distribution' | 'heatmap' | 'volcano' | 'dotplot' | 'marker_dotplot'
 export type FigureFormat = 'pdf' | 'svg' | 'png' | 'tiff'
 
 export interface FigureOptions {

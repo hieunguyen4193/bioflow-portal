@@ -566,6 +566,106 @@ async def get_gene_expression(req: GeneRequest, current_user: User = Depends(get
     return JSONResponse(data)
 
 
+# ── Per-group gene summary (marker dot plot / heatmap) ───────────────────────
+class GeneSummaryRequest(BaseModel):
+    session_id: str
+    genes:      list[str]
+    assay:      str = "RNA"
+    slot:       str = "data"
+    # Group of every cell, as integer codes into `levels` (-1 = no group), in the
+    # order of the session's metadata cells. `probe` holds a few (index, cell name)
+    # pairs to confirm that order matches the expression matrix; when it doesn't,
+    # the client resends with the full `cells` list.
+    groups:     list[int]
+    levels:     list[str]
+    probe:      dict[int, str] = {}
+    cells:      Optional[list[str]] = None
+
+
+@router.post("/gene-summary")
+def gene_summary(req: GeneSummaryRequest, current_user: User = Depends(get_current_user)):
+    """Seurat DotPlot statistics per gene and group: mean expression (on the
+    linear scale for the log-normalised `data` slot, as Seurat does), percent of
+    cells expressing, and the per-gene z-score of log1p(mean) across groups
+    clipped to [-2.5, 2.5] (Seurat's default col.min/col.max)."""
+    import numpy as np
+
+    rds_path = _sessions.get(req.session_id)
+    if not rds_path or not os.path.exists(rds_path):
+        raise HTTPException(404, "Session not found — please re-upload your file")
+    _require_session_owner(req.session_id, current_user)
+    if not req.genes:
+        raise HTTPException(400, "No genes given")
+    if len(req.genes) > 500:
+        raise HTTPException(400, "At most 500 genes")
+    if len(req.levels) == 0 or len(req.levels) > 500:
+        raise HTTPException(400, "Between 1 and 500 groups")
+
+    cache = _expr_caches.get(rds_path, {}).get((req.assay, req.slot))
+    if cache:
+        mat_cells = cache["cells"]
+        found = [g for g in req.genes if g in cache["gene_idx"]]
+        X = np.asarray(cache["mat"][[cache["gene_idx"][g] for g in found]], dtype=np.float64) \
+            if found else np.zeros((0, len(mat_cells)))
+    else:
+        threading.Thread(
+            target=_build_expr_cache_bg,
+            args=(rds_path, _cache_base_for(rds_path), req.assay, req.slot),
+            daemon=True,
+        ).start()
+        data = _run_r("get_expression.R", [rds_path, ",".join(req.genes), req.assay, req.slot], timeout=300)
+        mat_cells = data["cells"]
+        expr = data.get("expression") or {}
+        found = [g for g in req.genes if g in expr]
+        X = np.array([expr[g] for g in found], dtype=np.float64) if found \
+            else np.zeros((0, len(mat_cells)))
+    if not found:
+        raise HTTPException(400, "None of the genes were found in this assay")
+
+    codes = np.asarray(req.groups, dtype=np.int64)
+    if req.cells is not None:
+        if len(req.cells) != len(codes):
+            raise HTTPException(400, "cells and groups differ in length")
+        pos = {c: i for i, c in enumerate(req.cells)}
+        aligned = np.full(len(mat_cells), -1, dtype=np.int64)
+        for j, c in enumerate(mat_cells):
+            i = pos.get(c)
+            if i is not None:
+                aligned[j] = codes[i]
+        codes = aligned
+    else:
+        same = len(codes) == len(mat_cells) and all(
+            0 <= int(i) < len(mat_cells) and mat_cells[int(i)] == name for i, name in req.probe.items())
+        if not same:
+            raise HTTPException(409, "Cell order differs from the expression matrix; resend with cells")
+
+    lin = np.expm1(X) if req.slot == "data" else X
+    n_lv = len(req.levels)
+    avg = np.full((len(found), n_lv), np.nan)
+    pct = np.zeros((len(found), n_lv))
+    n_cells = []
+    for k in range(n_lv):
+        m = codes == k
+        n_cells.append(int(m.sum()))
+        if m.any():
+            avg[:, k] = lin[:, m].mean(axis=1)
+            pct[:, k] = (X[:, m] > 0).mean(axis=1) * 100
+
+    base = np.log1p(np.clip(avg, 0, None)) if req.slot == "data" else avg
+    mu = np.nanmean(base, axis=1, keepdims=True)
+    sd = np.nanstd(base, axis=1, ddof=1, keepdims=True) if n_lv > 1 else np.ones_like(mu)
+    sd[~np.isfinite(sd) | (sd == 0)] = 1
+    z = np.clip((base - mu) / sd, -2.5, 2.5)
+
+    def clean(a):
+        return [[None if not np.isfinite(v) else round(float(v), 4) for v in row] for row in a]
+
+    return JSONResponse({
+        "genes": found, "levels": req.levels, "n_cells": n_cells,
+        "avg": clean(avg), "pct": clean(pct), "z": clean(z),
+    })
+
+
 # ── DGE ─────────────────────────────────────────────────────────────────────
 class DGERequest(BaseModel):
     session_id: str

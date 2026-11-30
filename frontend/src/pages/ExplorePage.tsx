@@ -3,8 +3,8 @@ import { useDropzone } from 'react-dropzone'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Plot from 'react-plotly.js'
 import toast from 'react-hot-toast'
-import { uploadRds, getGeneExpression, startDGE, getDgeStatus, cancelDGE, listDgeCache, loadDgeCacheEntry, deleteDgeCacheEntry, listPresets, loadPreset, presetDownloadUrl, startPathwayAnalysis, getPathwayResult, cancelPathwayAnalysis, startCellChat, getCellChatStatus, cancelCellChat, getCacheStatus, startCacheBuild, listExprCache, deleteExprCache, startSubcluster, getSubclusterStatus, cancelSubcluster, listSubclusterCache, loadSubclusterCacheEntry, deleteSubclusterCacheEntry, downloadSubclusterRds, saveSubclusterAsPreset, fetchCellChatReport, startModuleScore, getModuleScoreStatus, cancelModuleScore, startRecluster, getReclusterStatus, cancelRecluster, listPathwayCache, loadPathwayCacheEntry, deletePathwayCacheEntry, listRemote, startRemoteLoad, getRemoteLoadStatus, cancelRemoteLoad, listDatahubProducts, DatahubProducts, DatahubProduct, DatahubS3Target, RemoteCreds, RemoteListing, RemoteLoadStatus, SeuratMeta, DGEResult, DgeCacheEntry, PresetProject, SubclusterResult, SubclusterCacheEntry, SubclusterIntegration, ReclusterResult, PathwayCacheEntry, ExprCacheEntry } from '../api/explore'
-import { RFigureButton, buildEmbeddingSpec, buildFeatureSpec, buildDistributionSpec, buildHeatmapSpec, buildVolcanoSpec, buildDotplotSpec } from '../components/RFigureExport'
+import { uploadRds, getGeneExpression, startDGE, getDgeStatus, cancelDGE, listDgeCache, loadDgeCacheEntry, deleteDgeCacheEntry, listPresets, loadPreset, presetDownloadUrl, startPathwayAnalysis, getPathwayResult, cancelPathwayAnalysis, startCellChat, getCellChatStatus, cancelCellChat, getCacheStatus, startCacheBuild, listExprCache, deleteExprCache, startSubcluster, getSubclusterStatus, cancelSubcluster, listSubclusterCache, loadSubclusterCacheEntry, deleteSubclusterCacheEntry, downloadSubclusterRds, saveSubclusterAsPreset, fetchCellChatReport, startModuleScore, getModuleScoreStatus, cancelModuleScore, startRecluster, getReclusterStatus, cancelRecluster, listPathwayCache, loadPathwayCacheEntry, deletePathwayCacheEntry, listRemote, startRemoteLoad, getRemoteLoadStatus, cancelRemoteLoad, listDatahubProducts, DatahubProducts, DatahubProduct, DatahubS3Target, RemoteCreds, RemoteListing, RemoteLoadStatus, SeuratMeta, DGEResult, DgeCacheEntry, PresetProject, SubclusterResult, SubclusterCacheEntry, SubclusterIntegration, ReclusterResult, PathwayCacheEntry, ExprCacheEntry, getGeneSummary, GeneSummary } from '../api/explore'
+import { RFigureButton, buildEmbeddingSpec, buildFeatureSpec, buildDistributionSpec, buildHeatmapSpec, buildVolcanoSpec, buildDotplotSpec, buildMarkerDotplotSpec } from '../components/RFigureExport'
 
 // ── Colour scales ──────────────────────────────────────────────────────────────
 const CAT_COLORS = [
@@ -1602,13 +1602,17 @@ function DGETab({ meta, assay, slot, colorBy, sessionId, mode, reduction, onDgeC
   const [pval,    setPval]    = useState(0.05)
   const [logfc,   setLogfc]   = useState(0.25)
   const [dgeResult, setDgeResult] = useState<DGEResult | null>(null)
+  // Every tested gene (dgeResult.markers holds only those passing the cut-offs):
+  // the volcano plot needs the non-significant genes too.
+  const [allMarkers, setAllMarkers] = useState<Record<string, unknown>[]>([])
+  // The metadata column the loaded result's groups come from.
+  const [resultGroupBy, setResultGroupBy] = useState<string>('')
   const [loading,   setLoading]   = useState(false)
   const [log,       setLog]       = useState('')
   const [showExcluded, setShowExcluded] = useState(false)
   const [search,    setSearch]    = useState('')
   const [sortCol,   setSortCol]   = useState<string>('avg_log2FC')
   const [sortDir,   setSortDir]   = useState<1 | -1>(-1)
-  const volcanoRefs = useRef<Record<string, any>>({})
   const [cacheList, setCacheList] = useState<DgeCacheEntry[]>(
     (meta.dge_cache ?? []).filter((e: DgeCacheEntry) => e.mode === mode))
   const [showCache, setShowCache] = useState(true)
@@ -1675,6 +1679,7 @@ function DGETab({ meta, assay, slot, colorBy, sessionId, mode, reduction, onDgeC
           const filtered = res.markers.filter((r: any) =>
             r.p_val_adj <= pval && Math.abs(Number(r.avg_log2FC)) >= logfc)
           setDgeResult({ ...res, markers: filtered })
+          setAllMarkers(res.markers)
           setLoadedCacheKey(res.cache_key ?? null)
           setLog(`Done — ${filtered.length} significant DEGs (${res.species} detected). TCR excluded: ${res.excluded_tcr.length}, BCR/Ig excluded: ${res.excluded_bcr.length}.`)
           setLoading(false)
@@ -1698,7 +1703,7 @@ function DGETab({ meta, assay, slot, colorBy, sessionId, mode, reduction, onDgeC
   }, [taskId])
 
   async function runAnalysis() {
-    setLoading(true); setLog('Running…'); setRunLog(''); setRunFailed(false); setDgeResult(null); setLoadedCacheKey(null); setTaskId(null)
+    setLoading(true); setLog('Running…'); setRunLog(''); setRunFailed(false); setDgeResult(null); setAllMarkers([]); setLoadedCacheKey(null); setTaskId(null)
     try {
       const res = await startDGE({
         session_id: sessionId, mode, group_by: groupBy,
@@ -1713,12 +1718,15 @@ function DGETab({ meta, assay, slot, colorBy, sessionId, mode, reduction, onDgeC
         const filtered = res.markers.filter((r: any) =>
           r.p_val_adj <= pval && Math.abs(Number(r.avg_log2FC)) >= logfc)
         setDgeResult({ ...res, markers: filtered })
+        setAllMarkers(res.markers)
+        setResultGroupBy(groupBy)
         setLoadedCacheKey(res.cache_key ?? null)
         setLog(`Loaded from cache — ${filtered.length} significant DEGs (${res.species} detected). TCR excluded: ${res.excluded_tcr.length}, BCR/Ig excluded: ${res.excluded_bcr.length}.`)
         refreshCacheList()
         onDgeChanged?.()
         setLoading(false)
       } else {
+        setResultGroupBy(groupBy)
         setTaskId(res.task_id)
         setLog('Running…')
       }
@@ -1735,7 +1743,7 @@ function DGETab({ meta, assay, slot, colorBy, sessionId, mode, reduction, onDgeC
   }
 
   async function loadCachedEntry(entry: DgeCacheEntry) {
-    setLoading(true); setLog('Loading cached result…'); setDgeResult(null); setLoadedCacheKey(null)
+    setLoading(true); setLog('Loading cached result…'); setDgeResult(null); setAllMarkers([]); setLoadedCacheKey(null)
     try {
       const cached = await loadDgeCacheEntry(sessionId, entry.cache_key)
       setTest(cached.test_use)
@@ -1753,6 +1761,8 @@ function DGETab({ meta, assay, slot, colorBy, sessionId, mode, reduction, onDgeC
       const filtered = cached.result.markers.filter((r: any) =>
         r.p_val_adj <= cached.pval_cutoff && Math.abs(Number(r.avg_log2FC)) >= cached.logfc_cutoff)
       setDgeResult({ ...cached.result, markers: filtered })
+      setAllMarkers(cached.result.markers)
+      setResultGroupBy(cached.group_by)
       setLoadedCacheKey(cached.cache_key)
       setLog(`Loaded from cache (run at ${new Date(cached.created_at).toLocaleString()}) — ${filtered.length} significant DEGs (${cached.species} detected).`)
     } catch (e: any) { setLog('Error: ' + (e.response?.data?.detail || e.message)) }
@@ -2046,112 +2056,15 @@ function DGETab({ meta, assay, slot, colorBy, sessionId, mode, reduction, onDgeC
         </div>
       )}
 
-      {results.length > 0 && (mode === 'conditions' || mode === 'conditions2') && (() => {
-        const allRows = results.filter((r: any) => r.avg_log2FC != null && r.p_val != null)
+      {allMarkers.length > 0 && (mode === 'conditions' || mode === 'conditions2') && (
+        <DgeVolcano rows={allMarkers} pval={pval} logfc={logfc}
+          group1={ident1.join(', ') || 'Group 1'} group2={ident2.join(', ') || 'rest'} />
+      )}
 
-        // use p_val_adj; fall back to p_val when p_val_adj === 0
-        const negLog10 = (r: any) => {
-          const p = (Number(r.p_val_adj) === 0 || r.p_val_adj == null)
-            ? Number(r.p_val)
-            : Number(r.p_val_adj)
-          return -Math.log10(p || 1e-300)
-        }
-
-        const sorted    = [...allRows].sort((a: any, b: any) => Number(b.avg_log2FC) - Number(a.avg_log2FC))
-        // Restrict to genes actually up/down (not just highest/lowest-ranked) so a gene
-        // can never appear in both lists and get double-labeled on the plot.
-        const top10up   = sorted.filter((r: any) => Number(r.avg_log2FC) > 0).slice(0, 10)
-        const top10down = [...sorted].reverse().filter((r: any) => Number(r.avg_log2FC) < 0).slice(0, 10)
-
-        const x      = allRows.map((r: any) => Number(r.avg_log2FC))
-        const y      = allRows.map(negLog10)
-        const colors = allRows.map((r: any) => Number(r.avg_log2FC) > 0 ? '#e15759' : '#4e79a7')
-        const hover  = allRows.map((r: any) =>
-          `<b>${r.gene}</b><br>log2FC: ${Number(r.avg_log2FC).toFixed(3)}<br>-log10(p): ${negLog10(r).toFixed(2)}<extra></extra>`)
-
-        // build annotations with staggered offsets (repel-like)
-        const makeAnnotations = (genes: any[], side: 'right' | 'left') => {
-          const xSign = side === 'right' ? 1 : -1
-          return genes.map((r: any, i: number) => ({
-            x: Number(r.avg_log2FC),
-            y: negLog10(r),
-            text: `<b>${r.gene}</b>`,
-            showarrow: true,
-            arrowhead: 2,
-            arrowsize: 0.8,
-            arrowwidth: 1,
-            arrowcolor: '#999',
-            ax: xSign * (38 + (i % 3) * 14),
-            ay: -20 - (i % 5) * 12,
-            font: { size: 10, color: side === 'right' ? '#c0392b' : '#2c6fad' },
-            bgcolor: 'rgba(255,255,255,0.85)',
-            borderpad: 2,
-            xanchor: side,
-          }))
-        }
-
-        const annotations = [
-          ...makeAnnotations(top10up, 'right'),
-          ...makeAnnotations(top10down, 'left'),
-        ]
-
-        // Symmetric x-range around 0 so log2FC = 0 always sits in the middle of the plot,
-        // regardless of whether up- or down-regulated genes have larger fold changes.
-        const maxAbsX  = Math.max(...x.map(v => Math.abs(v)), 0.1)
-        const xPadding = maxAbsX * 0.15
-        const xRange: [number, number] = [-(maxAbsX + xPadding), maxAbsX + xPadding]
-
-        return (
-          <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col items-center">
-            <div className="w-full flex items-center justify-between mb-2">
-              <h4 className="text-sm font-medium text-slate-700">Volcano Plot</h4>
-              <button onClick={async () => {
-                try { await downloadPlotGridPdf(['volcano'], 1, 950, 750, volcanoRefs, 'DGE') }
-                catch (e: any) { toast.error(`PDF export failed: ${e?.message ?? e}`) }
-              }}
-                className="text-xs border border-slate-300 rounded px-2 py-1 text-slate-600 hover:bg-slate-50 ml-auto mr-2">
-                ↓ Download PDF (vector)
-              </button>
-              <RFigureButton small build={() => {
-                const g1 = ident1.join(', ') || 'Group 1'
-                const g2 = ident2.join(', ') || 'rest'
-                return buildVolcanoSpec({
-                  gene: allRows.map((r: any) => String(r.gene)), log2fc: x, neglog10p: y,
-                  label: [...top10up, ...top10down].map((r: any) => String(r.gene)),
-                  upLabel: `Up in ${g1}`, downLabel: `Up in ${g2}`,
-                  title: `${g1} vs ${g2}`, filename: `Volcano_${g1}_vs_${g2}`,
-                })
-              }} />
-            </div>
-            <Plot
-              onInitialized={(_: any, gd: any) => { volcanoRefs.current['volcano'] = gd }}
-              onUpdate={(_: any, gd: any) => { volcanoRefs.current['volcano'] = gd }}
-              data={[{
-                type: 'scatter', mode: 'markers',
-                x, y,
-                marker: { color: colors, size: 6, opacity: 0.7 },
-                hovertemplate: hover,
-              }]}
-              layout={{
-                height: 750,
-                width: 950,
-                margin: { t: 20, r: 100, b: 50, l: 70 },
-                xaxis: { title: { text: 'avg_log2FC' }, range: xRange, zeroline: true, zerolinecolor: '#aaa', zerolinewidth: 1 },
-                yaxis: { title: { text: '-log10(p)' } },
-                annotations,
-                shapes: [{ type: 'line', x0: 0, x1: 0, y0: 0, y1: 1, xref: 'x', yref: 'paper', line: { color: '#aaa', width: 1, dash: 'dash' } }],
-                paper_bgcolor: 'transparent', plot_bgcolor: 'transparent',
-                font: { size: 11 },
-                showlegend: false,
-              }}
-              config={{ displayModeBar: false }}
-            />
-            <p className="text-xs text-slate-400 mt-1">
-              Red = up in Group 1 · Blue = down · Labels: top 10 up + top 10 down by log2FC · y-axis uses p_val when p_val_adj = 0
-            </p>
-          </div>
-        )
-      })()}
+      {results.length > 0 && mode === 'clusters' && (
+        <DgeMarkerOverview markers={results} groupBy={resultGroupBy || colorBy}
+          meta={meta} assay={assay} slot={slot} sessionId={sessionId} />
+      )}
 
       {results.length > 0 && (
         <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
@@ -2192,6 +2105,327 @@ function DGETab({ meta, assay, slot, colorBy, sessionId, mode, reduction, onDgeC
   )
 }
 const DGETabMemo = memo(DGETab)
+
+// ── DGE — Clusters: marker overview ───────────────────────────────────────────
+// The top N positive markers of every cluster in one figure, as a Seurat-style
+// dot plot (dot size = % of cells expressing, colour = scaled mean expression)
+// or a heatmap of the scaled mean per cluster. Statistics come from the server
+// (/explore/gene-summary) over every cell.
+function DgeMarkerOverview({ markers, groupBy, meta, assay, slot, sessionId }: {
+  markers: Record<string, unknown>[]; groupBy: string; meta: any
+  assay: string; slot: string; sessionId: string
+}) {
+  const [view,   setView]   = useState<'dot' | 'heatmap'>('dot')
+  const [topN,   setTopN]   = useState(5)
+  const [rankBy, setRankBy] = useState<'log2fc' | 'padj'>('log2fc')
+  const [summary, setSummary] = useState<GeneSummary | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error,   setError]   = useState<string | null>(null)
+  const plotRefs = useRef<Record<string, any>>({})
+
+  const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
+  const groupVals: unknown[] = meta.metadata[groupBy] ?? []
+  const levels = useMemo(() => [...new Set(groupVals
+    .filter(v => v != null && String(v) !== '').map(String))].sort(natural), [groupVals])
+
+  // Genes in cluster order; a gene that marks two clusters is shown once, under
+  // the first (as Seurat's DotPlot needs unique features).
+  const { genes, geneCluster } = useMemo(() => {
+    const seen = new Set<string>()
+    const genes: string[] = [], geneCluster: string[] = []
+    for (const cl of levels) {
+      const top = markers
+        .filter((r: any) => String(r.cluster) === cl && Number(r.avg_log2FC) > 0)
+        .sort((a: any, b: any) => rankBy === 'padj'
+          ? Number(a.p_val_adj) - Number(b.p_val_adj) || Number(b.avg_log2FC) - Number(a.avg_log2FC)
+          : Number(b.avg_log2FC) - Number(a.avg_log2FC))
+      let k = 0
+      for (const r of top) {
+        if (k >= topN) break
+        const g = String(r.gene)
+        if (seen.has(g)) continue
+        seen.add(g); genes.push(g); geneCluster.push(cl); k++
+      }
+    }
+    return { genes, geneCluster }
+  }, [markers, levels, topN, rankBy])
+
+  const geneKey = genes.join(',')
+  useEffect(() => {
+    if (!genes.length || !levels.length) { setSummary(null); return }
+    let cancelled = false
+    setLoading(true); setError(null)
+    const idx = new Map(levels.map((l, i) => [l, i]))
+    getGeneSummary({
+      session_id: sessionId, genes, assay, slot, cells: meta.cells, levels,
+      groups: groupVals.map(v => (v == null ? -1 : idx.get(String(v)) ?? -1)),
+    })
+      .then(res => { if (!cancelled) setSummary(res) })
+      .catch((e: any) => { if (!cancelled) { setSummary(null); setError(e.response?.data?.detail || e.message || 'Failed to summarise expression') } })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [geneKey, groupBy, assay, slot, sessionId, levels])
+
+  const missingCols = !meta.metadata[groupBy]
+  const tabCls = (on: boolean) => `px-3 py-1 text-xs rounded border ${on
+    ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-300 text-slate-600 hover:border-indigo-400'}`
+
+  const plot = useMemo(() => {
+    if (!summary) return null
+    const g = summary.genes, lv = summary.levels
+    if (view === 'dot') {
+      const x: number[] = [], y: string[] = [], size: number[] = [], color: (number | null)[] = [], text: string[] = []
+      g.forEach((gene, i) => lv.forEach((l, k) => {
+        const pct = summary.pct[i][k]
+        if (pct == null || pct <= 0) return
+        x.push(i); y.push(l); size.push(pct); color.push(summary.z[i][k])
+        text.push(`<b>${gene}</b> in ${l}<br>${pct.toFixed(1)}% expressing<br>scaled mean: ${(summary.z[i][k] ?? 0).toFixed(2)}`)
+      }))
+      const maxPx = 16
+      const width = Math.max(560, g.length * 20 + 220)
+      const height = Math.max(260, lv.length * 26 + 150)
+      const sizeKeys = [25, 50, 75, 100].map(p => ({
+        type: 'scatter' as const, mode: 'markers' as const, x: [null], y: [null],
+        name: `${p}%`, legendgroup: 'size', showlegend: true, hoverinfo: 'skip' as const,
+        marker: { size: Math.sqrt(p / 100) * maxPx, color: '#888' },
+      }))
+      return (
+        <div className="overflow-x-auto">
+          <Plot key="marker-dot"
+            onInitialized={(_: any, gd: any) => { plotRefs.current['markers'] = gd }}
+            onUpdate={(_: any, gd: any) => { plotRefs.current['markers'] = gd }}
+            data={[{
+              type: 'scatter', mode: 'markers', x, y, text, hovertemplate: '%{text}<extra></extra>',
+              showlegend: false,
+              marker: {
+                size: size.map(p => Math.sqrt(p / 100) * maxPx), color,
+                colorscale: [[0, '#d3d3d3'], [1, '#1f3fbf']], cmin: -2.5, cmax: 2.5,
+                showscale: true, colorbar: { title: { text: 'Scaled<br>expression' }, thickness: 10, len: 0.5, y: 0.25, yanchor: 'middle' },
+                line: { width: 0 },
+              },
+            }, ...sizeKeys]}
+            layout={{
+              width, height, margin: { t: 10, l: 90, r: 30, b: 90 },
+              xaxis: { tickmode: 'array', tickvals: g.map((_, i) => i), ticktext: g.map(s => `<i>${s}</i>`),
+                       tickangle: -90, range: [-0.7, g.length - 0.3], showgrid: true, gridcolor: '#f1f1f1', zeroline: false },
+              yaxis: { type: 'category', categoryorder: 'array', categoryarray: [...lv].reverse(),
+                       title: { text: groupBy }, showgrid: true, gridcolor: '#f1f1f1' },
+              legend: { title: { text: '% expressing' }, itemsizing: 'trace', x: 1.02, y: 1, yanchor: 'top' },
+              paper_bgcolor: 'transparent', plot_bgcolor: 'transparent', font: { size: 11 },
+            }}
+            config={{ displayModeBar: false }} />
+        </div>
+      )
+    }
+    const height = Math.max(300, g.length * 14 + 120)
+    return (
+      <div className="overflow-x-auto">
+        <Plot key="marker-heat"
+          onInitialized={(_: any, gd: any) => { plotRefs.current['markers'] = gd }}
+          onUpdate={(_: any, gd: any) => { plotRefs.current['markers'] = gd }}
+          data={[{
+            type: 'heatmap', z: summary.z, x: lv, y: g.map(s => `<i>${s}</i>`),
+            colorscale: [[0, '#2166ac'], [0.5, '#ffffff'], [1, '#b2182b']], zmin: -2.5, zmax: 2.5, zmid: 0,
+            xgap: 1, ygap: 1,
+            colorbar: { title: { text: 'Scaled<br>expression' }, thickness: 10, len: 0.4 },
+            hovertemplate: '%{y} in %{x}<br>scaled mean: %{z:.2f}<extra></extra>',
+          }]}
+          layout={{
+            width: Math.max(420, lv.length * 32 + 220), height,
+            margin: { t: 10, l: 110, r: 20, b: 70 },
+            xaxis: { type: 'category', title: { text: groupBy }, tickangle: lv.length > 8 ? -45 : 0 },
+            yaxis: { autorange: 'reversed', type: 'category' },
+            paper_bgcolor: 'transparent', plot_bgcolor: 'transparent', font: { size: 11 },
+          }}
+          config={{ displayModeBar: false }} />
+      </div>
+    )
+  }, [summary, view, groupBy])
+
+  return (
+    <div className="bg-white rounded-lg border border-slate-200 p-4 space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <h4 className="text-sm font-medium text-slate-700">Top markers per cluster</h4>
+        <div className="flex gap-1">
+          <button className={tabCls(view === 'dot')} onClick={() => setView('dot')}>Dot plot</button>
+          <button className={tabCls(view === 'heatmap')} onClick={() => setView('heatmap')}>Heatmap</button>
+        </div>
+        <label className="text-xs text-slate-500 flex items-center gap-1">
+          Top
+          <select value={topN} onChange={e => setTopN(Number(e.target.value))}
+            className="border border-slate-300 rounded px-1 py-0.5 text-xs">
+            {[2, 3, 5, 10, 15].map(n => <option key={n} value={n}>{n}</option>)}
+          </select>
+          per cluster, by
+          <select value={rankBy} onChange={e => setRankBy(e.target.value as any)}
+            className="border border-slate-300 rounded px-1 py-0.5 text-xs">
+            <option value="log2fc">log2FC</option>
+            <option value="padj">adjusted p</option>
+          </select>
+        </label>
+        {summary && (
+          <div className="ml-auto">
+            <RFigureButton small build={() => view === 'dot'
+              ? buildMarkerDotplotSpec({
+                  genes: summary.genes, groups: summary.levels, pct: summary.pct, z: summary.z,
+                  groupLabel: groupBy, filename: `MarkerDotPlot_${groupBy}_top${topN}`,
+                })
+              : buildHeatmapSpec({
+                  rows: summary.genes, cols: summary.levels, z: summary.z as number[][],
+                  xLabel: groupBy, yLabel: '', legendTitle: 'Scaled\nexpression',
+                  rowMm: 3.2, italicRows: true, filename: `MarkerHeatmap_${groupBy}_top${topN}`,
+                })} />
+          </div>
+        )}
+      </div>
+      {missingCols ? (
+        <p className="text-xs text-amber-600">The column "{groupBy}" this result was computed on is not in the loaded object.</p>
+      ) : genes.length === 0 ? (
+        <p className="text-xs text-slate-400 italic">No upregulated markers pass the current filters.</p>
+      ) : null}
+      {loading && <p className="text-sm text-slate-400">Summarising expression of {genes.length} genes over all cells…</p>}
+      {error && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 whitespace-pre-wrap">{error}</div>
+      )}
+      {!loading && plot}
+      {summary && (
+        <p className="text-xs text-slate-400">
+          {summary.genes.length} genes ({assay}, {slot}), grouped by {groupBy}; a gene that marks several clusters is shown once.
+          Scaled expression: per-gene z-score of the mean across clusters, clipped to ±2.5 (Seurat DotPlot).
+          {geneCluster.length > summary.genes.length && ' Some genes were not found in this assay.'}
+        </p>
+      )}
+    </div>
+  )
+}
+
+// ── DGE volcano ───────────────────────────────────────────────────────────────
+// Every tested gene: significant ones (p_adj <= cut-off and |log2FC| >= cut-off)
+// coloured by direction, the rest grey, with the cut-offs as dashed lines.
+function DgeVolcano({ rows, pval, logfc, group1, group2 }: {
+  rows: Record<string, unknown>[]; pval: number; logfc: number; group1: string; group2: string
+}) {
+  const [nLabel,  setNLabel]  = useState(10)
+  const [extraRaw, setExtraRaw] = useState('')
+  const volcanoRefs = useRef<Record<string, any>>({})
+
+  const v = useMemo(() => {
+    const valid = rows.filter((r: any) => r.avg_log2FC != null && r.p_val_adj != null)
+    // p_adj underflows to 0 for the strongest genes; put them at the smallest
+    // non-zero p_adj so they sit at the top instead of at infinity.
+    const minPos = valid.reduce((m: number, r: any) => {
+      const p = Number(r.p_val_adj); return p > 0 && p < m ? p : m
+    }, 1)
+    const nCapped = valid.filter((r: any) => Number(r.p_val_adj) <= 0).length
+    const gene = valid.map((r: any) => String(r.gene))
+    const x    = valid.map((r: any) => Number(r.avg_log2FC))
+    const padj = valid.map((r: any) => Math.max(Number(r.p_val_adj), minPos))
+    const y    = padj.map(p => -Math.log10(p))
+    const sig  = valid.map((_, i) => (padj[i] <= pval && Math.abs(x[i]) >= logfc) ? Math.sign(x[i]) : 0)
+    // Label the most significant genes on each side (ties broken by fold change),
+    // not the largest fold changes, which favour rarely expressed genes.
+    const rank = (dir: number) => valid.map((_, i) => i)
+      .filter(i => sig[i] === dir)
+      .sort((a, b) => padj[a] - padj[b] || Math.abs(x[b]) - Math.abs(x[a]))
+    return { gene, x, y, sig, padj, nCapped, up: rank(1), down: rank(-1) }
+  }, [rows, pval, logfc])
+
+  const extra = extraRaw.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean)
+  const geneIdx = useMemo(() => new Map(v.gene.map((g, i) => [g.toLowerCase(), i])), [v])
+  const extraIdx = extra.map(g => geneIdx.get(g.toLowerCase())).filter((i): i is number => i != null)
+  const missing  = extra.filter(g => !geneIdx.has(g.toLowerCase()))
+  const labelIdx = [...new Set([...v.up.slice(0, nLabel), ...v.down.slice(0, nLabel), ...extraIdx])]
+
+  const pCut = -Math.log10(pval)
+  const maxAbsX = Math.max(...v.x.map(Math.abs), 0.1)
+  const xRange: [number, number] = [-maxAbsX * 1.15, maxAbsX * 1.15]
+  const COLORS: Record<number, string> = { 1: '#d62728', [-1]: '#1f77b4', 0: '#c4c4c4' }
+  const traces = ([0, 1, -1] as const).map(dir => {
+    const idx = v.x.map((_, i) => i).filter(i => v.sig[i] === dir)
+    return {
+      type: 'scatter' as const, mode: 'markers' as const,
+      name: dir === 1 ? `Up in ${group1} (${v.up.length})` : dir === -1 ? `Up in ${group2} (${v.down.length})` : 'Not significant',
+      x: idx.map(i => v.x[i]), y: idx.map(i => v.y[i]),
+      text: idx.map(i => v.gene[i]),
+      marker: { color: COLORS[dir], size: dir === 0 ? 4 : 5, opacity: dir === 0 ? 0.6 : 0.8 },
+      hovertemplate: `<b>%{text}</b><br>log2FC: %{x:.3f}<br>-log10(p_adj): %{y:.2f}<extra></extra>`,
+    }
+  })
+  const annotations = labelIdx.map((i, k) => {
+    const right = v.x[i] >= 0
+    return {
+      x: v.x[i], y: v.y[i], text: `<i>${v.gene[i]}</i>`,
+      showarrow: true, arrowhead: 0, arrowwidth: 0.8, arrowcolor: '#888',
+      ax: (right ? 1 : -1) * (30 + (k % 3) * 14), ay: -18 - (k % 5) * 11,
+      font: { size: 10, color: '#222' }, bgcolor: 'rgba(255,255,255,0.8)', borderpad: 1,
+      xanchor: right ? 'left' : 'right',
+    }
+  })
+  const dash = { color: '#999', width: 1, dash: 'dash' as const }
+  const shapes = [
+    { type: 'line', x0: -logfc, x1: -logfc, y0: 0, y1: 1, xref: 'x', yref: 'paper', line: dash },
+    { type: 'line', x0: logfc,  x1: logfc,  y0: 0, y1: 1, xref: 'x', yref: 'paper', line: dash },
+    { type: 'line', x0: 0, x1: 1, y0: pCut, y1: pCut, xref: 'paper', yref: 'y', line: dash },
+  ]
+
+  return (
+    <div className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col items-center">
+      <div className="w-full flex flex-wrap items-center gap-3 mb-2">
+        <h4 className="text-sm font-medium text-slate-700">Volcano Plot</h4>
+        <label className="text-xs text-slate-500 flex items-center gap-1">
+          Label top
+          <select value={nLabel} onChange={e => setNLabel(Number(e.target.value))}
+            className="border border-slate-300 rounded px-1 py-0.5 text-xs">
+            {[0, 5, 10, 15, 20, 30].map(n => <option key={n} value={n}>{n}</option>)}
+          </select>
+          per side
+        </label>
+        <input value={extraRaw} onChange={e => setExtraRaw(e.target.value)}
+          placeholder="Also label genes: CD3E, GZMB…"
+          className="border border-slate-300 rounded px-2 py-1 text-xs w-56 focus:outline-none focus:ring-1 focus:ring-indigo-400" />
+        <div className="ml-auto flex items-center gap-2">
+          <button onClick={async () => {
+            try { await downloadPlotGridPdf(['volcano'], 1, 950, 750, volcanoRefs, 'DGE') }
+            catch (e: any) { toast.error(`PDF export failed: ${e?.message ?? e}`) }
+          }}
+            className="text-xs border border-slate-300 rounded px-2 py-1 text-slate-600 hover:bg-slate-50">
+            ↓ Download PDF (vector)
+          </button>
+          <RFigureButton small build={() => buildVolcanoSpec({
+            gene: v.gene, log2fc: v.x, neglog10p: v.y, sig: v.sig,
+            label: labelIdx.map(i => v.gene[i]), fcCut: logfc, pCut,
+            upLabel: `Up in ${group1}`, downLabel: `Up in ${group2}`,
+            title: `${group1} vs ${group2}`, filename: `Volcano_${group1}_vs_${group2}`,
+          })} />
+        </div>
+      </div>
+      {missing.length > 0 && (
+        <p className="w-full text-xs text-amber-600 mb-1">Not among the tested genes: {missing.join(', ')}</p>
+      )}
+      <Plot
+        onInitialized={(_: any, gd: any) => { volcanoRefs.current['volcano'] = gd }}
+        onUpdate={(_: any, gd: any) => { volcanoRefs.current['volcano'] = gd }}
+        data={traces}
+        layout={{
+          height: 750, width: 950,
+          margin: { t: 20, r: 20, b: 50, l: 70 },
+          xaxis: { title: { text: 'log2 fold change' }, range: xRange, zeroline: false },
+          yaxis: { title: { text: '-log10 adjusted p' }, zeroline: false, rangemode: 'tozero' },
+          annotations, shapes: shapes as any,
+          paper_bgcolor: 'transparent', plot_bgcolor: 'transparent',
+          font: { size: 11 },
+          legend: { orientation: 'h', x: 0.5, xanchor: 'center', y: 1.04, yanchor: 'bottom' },
+        }}
+        config={{ displayModeBar: false }}
+      />
+      <p className="text-xs text-slate-400 mt-1">
+        All {v.gene.length.toLocaleString()} tested genes. Dashed lines: p_adj = {pval}, |log2FC| = {logfc}.
+        Labels: the most significant genes on each side, plus any you add.
+        {v.nCapped > 0 && ` ${v.nCapped} gene${v.nCapped > 1 ? 's' : ''} with p_adj = 0 drawn at the smallest non-zero p_adj.`}
+      </p>
+    </div>
+  )
+}
 
 // One cluster's DE-gene table, followed by Feature Plot / Violin Plot / Box Plot tabs
 // for that cluster's top 9 upregulated markers (mode === 'clusters' only).
@@ -5360,6 +5594,7 @@ function GuideTab() {
         { label: 'min.pct', text: 'Minimum fraction of cells expressing a gene in either group for it to be tested — changes which genes are actually tested, unlike the p-val/logFC filters below which only affect display.' },
         { label: 'p-val / logFC thresholds', text: 'Filter results shown in the table; the underlying test uses all genes.' },
         { label: 'Remove TCR/BCR genes', text: 'Strips TRAV/TRBV/IGHV/IGLV gene families to avoid V(D)J noise.' },
+        { label: 'Top markers per cluster', text: 'The top N upregulated markers of every cluster (by log2FC or adjusted p, among genes passing the filters) in one figure. Dot plot as in Seurat\'s DotPlot: dot size = percent of cells expressing, colour = mean expression z-scored per gene across clusters and clipped to ±2.5. Heatmap: the same scaled means. Computed over every cell on the server; a gene that marks several clusters is shown once. Both have a "Publication figure (R)" button.' },
         { label: 'Cached results', text: 'Every combination of assay, slot, group-by, test, and TCR/BCR removal is cached against this Seurat object. The "Cached results" panel shows what has already been run (with p-val/logFC thresholds used) — click Load to view the volcano plot and gene table instantly without re-running, or Delete to free up storage. Re-running with identical settings also returns the cached result instead of recomputing. Note: unlike DGE — Conditions, results here are not offered to the Pathway tab (which expects a single two-group comparison, not one-vs-rest per cluster).' },
       ],
     },
@@ -5371,7 +5606,7 @@ function GuideTab() {
         { label: 'Group by', text: 'Metadata column that separates conditions (e.g. sample, treatment).' },
         { label: 'Group 1 / Group 2', text: 'Comma-separated values for each side of the comparison (e.g. "ctrl,ctrl2" vs "treated"). Commas within a field are handled correctly.' },
         { label: 'Statistical test', text: 'wilcox (default), t, MAST, or DESeq2 — same options as DGE — Clusters, since both tabs run through the same FindMarkers/FindAllMarkers backend.' },
-        { label: 'Volcano plot', text: 'After the run, a volcano plot shows –log10(p-adj) vs log2FC; click points to highlight genes.' },
+        { label: 'Volcano plot', text: 'Every tested gene: –log10(p_adj) against log2FC, significant up/down genes in red/blue and the rest grey, with the p-value and log2FC cut-offs as dashed lines and the up/down counts in the legend. The most significant genes on each side are labelled (choose how many), and you can add your own genes to label. Genes whose p_adj underflows to 0 are drawn at the smallest non-zero p_adj.' },
         { label: 'Save results', text: 'Results are automatically offered to the Pathway tab.' },
         { label: 'Cached results', text: 'Every combination of assay, slot, group column, Group 1/2, test, and TCR/BCR removal is cached against this Seurat object. The "Cached results" panel shows what has already been run — click Load to view the volcano plot and gene table instantly without re-running, or Delete to free up storage.' },
       ],

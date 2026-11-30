@@ -7,7 +7,8 @@
 # Usage: Rscript render_figure.R <spec.json> <out_file>
 #
 # spec.json:
-#   plot_type: embedding | feature | distribution | heatmap | volcano | dotplot
+#   plot_type: embedding | feature | distribution | heatmap | volcano | dotplot |
+#              marker_dotplot
 #   title:     optional overall title
 #   data:      plot-type-specific columnar data (see the plot_* functions below)
 #   options:   format (pdf|svg|png|tiff), width, height, units (mm|cm|in), dpi,
@@ -263,7 +264,9 @@ plot_heatmap <- function() {
   z <- matrix(as_num(z), nrow = length(rows))
   df <- expand.grid(row = seq_along(rows), col = seq_along(cols))
   df$value <- z[cbind(df$row, df$col)]
-  df$row <- factor(rows[df$row], levels = rev(rows))
+  # make.unique: a row name may repeat (e.g. one gene marking two clusters).
+  row_ids <- make.unique(rows)
+  df$row <- factor(row_ids[df$row], levels = rev(row_ids))
   df$col <- factor(cols[df$col], levels = cols)
   lim <- max(abs(df$value), na.rm = TRUE)
   ggplot(df, aes(x = col, y = row, fill = value)) +
@@ -271,37 +274,56 @@ plot_heatmap <- function() {
     scale_fill_gradient2(name = dat$legend_title %||% "z-score",
                          low = "#2166ac", mid = "white", high = "#b2182b",
                          midpoint = 0, limits = c(-lim, lim), guide = colourbar()) +
-    scale_x_discrete(expand = c(0, 0)) + scale_y_discrete(expand = c(0, 0)) +
+    scale_x_discrete(expand = c(0, 0)) +
+    scale_y_discrete(expand = c(0, 0), labels = setNames(rows, row_ids)) +
     labs(x = dat$x_label %||% "", y = dat$y_label %||% "") +
     theme_pub() + angle_x(cols) +
-    theme(axis.line = element_blank(), axis.ticks = element_blank())
+    theme(axis.line = element_blank(), axis.ticks = element_blank(),
+          axis.text.y = element_text(face = if (isTRUE(dat$italic_rows)) "italic" else "plain"))
 }
 
 plot_volcano <- function() {
   df <- data.frame(gene = dat$gene, x = as_num(dat$log2fc), y = as_num(dat$neglog10p))
+  # sig: 1 = significant up, -1 = significant down, 0 = not significant. Older
+  # specs without it treat every gene as significant in its direction.
+  df$sig <- if (!is.null(dat$sig)) as.integer(dat$sig) else as.integer(sign(df$x))
   df <- df[is.finite(df$x) & is.finite(df$y), ]
-  df$direction <- factor(ifelse(df$x > 0, "up", "down"), levels = c("up", "down"))
-  up_lab   <- dat$up_label %||% "Up"
-  down_lab <- dat$down_label %||% "Down"
+  df$direction <- factor(c("down", "ns", "up")[df$sig + 2], levels = c("up", "down", "ns"))
+  df <- df[order(df$direction != "ns"), ]          # significant genes drawn on top
+  n_up <- sum(df$direction == "up"); n_down <- sum(df$direction == "down")
+  up_lab   <- paste0(dat$up_label %||% "Up", " (", n_up, ")")
+  down_lab <- paste0(dat$down_label %||% "Down", " (", n_down, ")")
   lab_df <- df[df$gene %in% dat$label, ]
   lim <- max(abs(df$x), 0.1) * 1.1
+  fc_cut <- as_num(dat$fc_cut %||% NA)
+  p_cut  <- as_num(dat$p_cut %||% NA)               # on the -log10 scale
+  cut_lines <- list(
+    if (is.finite(fc_cut) && fc_cut > 0)
+      geom_vline(xintercept = c(-fc_cut, fc_cut), linetype = "dashed",
+                 colour = "grey55", linewidth = base_size / 40),
+    if (is.finite(p_cut))
+      geom_hline(yintercept = p_cut, linetype = "dashed", colour = "grey55",
+                 linewidth = base_size / 40)
+  )
 
   ggplot(df, aes(x = x, y = y, colour = direction)) +
-    geom_vline(xintercept = 0, linetype = "dashed", colour = "grey60",
-               linewidth = base_size / 40) +
+    cut_lines +
     maybe_raster(geom_point(size = point_size(nrow(df), auto = 0.8), shape = 16, stroke = 0,
-                            alpha = 0.7)) +
+                            alpha = 0.75)) +
     ggrepel::geom_text_repel(
       data = lab_df, aes(label = gene), size = geom_text_size(small_size - 0.5),
       family = family, fontface = "italic", max.overlaps = Inf, seed = 42,
-      segment.size = base_size / 40, segment.colour = "grey40",
+      segment.size = base_size / 40, segment.colour = "grey40", colour = "black",
       min.segment.length = 0, box.padding = 0.3, show.legend = FALSE
     ) +
-    scale_colour_manual(name = NULL, values = c(up = "#d62728", down = "#1f77b4"),
-                        labels = c(up = up_lab, down = down_lab), drop = FALSE) +
+    scale_colour_manual(name = NULL,
+                        values = c(up = "#d62728", down = "#1f77b4", ns = "grey75"),
+                        labels = c(up = up_lab, down = down_lab, ns = "Not significant"),
+                        drop = FALSE) +
     guides(colour = guide_legend(override.aes = list(size = legend_dot(), alpha = 1),
-                                 ncol = legend_ncol(2L))) +
+                                 ncol = legend_ncol(3L))) +
     scale_x_continuous(limits = c(-lim, lim)) +
+    scale_y_continuous(expand = expansion(mult = c(0.01, 0.05))) +
     labs(x = dat$x_label %||% expression(log[2]~"fold change"),
          y = dat$y_label %||% expression(-log[10]~"adjusted p")) +
     theme_pub()
@@ -324,6 +346,39 @@ plot_dotplot <- function() {
     theme(panel.grid.major.y = element_line(colour = "grey92", linewidth = base_size / 48))
 }
 
+# jsonlite turns a rectangular [[...], ...] into a matrix; one holding nulls
+# stays a list of rows.
+as_matrix <- function(m, nrow) {
+  if (!is.matrix(m)) m <- do.call(rbind, lapply(m, function(r) as_num(sapply(r, function(v) v %||% NA))))
+  matrix(as_num(m), nrow = nrow)
+}
+
+# Seurat DotPlot: genes along x, groups along y; dot area = percent of cells
+# expressing, colour = per-gene scaled mean expression.
+plot_marker_dotplot <- function() {
+  genes <- dat$genes; groups <- dat$groups
+  df <- expand.grid(g = seq_along(genes), k = seq_along(groups))
+  pct <- as_matrix(dat$pct, length(genes))
+  z   <- as_matrix(dat$z,   length(genes))
+  df$pct <- pct[cbind(df$g, df$k)]
+  df$z   <- z[cbind(df$g, df$k)]
+  # A gene can be a top marker of two clusters; keep each column unique.
+  df$gene  <- factor(df$g, levels = seq_along(genes), labels = make.unique(genes))
+  df$group <- factor(groups[df$k], levels = rev(groups))
+  df <- df[!is.na(df$pct) & df$pct > 0, ]
+  ggplot(df, aes(x = gene, y = group, size = pct, colour = z)) +
+    geom_point(shape = 16) +
+    scale_radius(name = "Percent\nexpressed", range = c(0, 3.2 * key_scale + 0.8),
+                 limits = c(0, 100), breaks = c(25, 50, 75, 100)) +
+    scale_colour_gradient(name = dat$color_label %||% "Scaled\nexpression",
+                          low = "lightgrey", high = "#1f3fbf", guide = colourbar()) +
+    scale_x_discrete(labels = genes) +
+    labs(x = NULL, y = dat$y_label %||% NULL) +
+    theme_pub() +
+    theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5, face = "italic"),
+          panel.grid.major = element_line(colour = "grey94", linewidth = base_size / 48))
+}
+
 combine <- function(plots) {
   if (length(plots) == 1) return(plots[[1]])
   wrap_plots(plots, ncol = ncol_opt %||% ceiling(sqrt(length(plots))))
@@ -337,6 +392,7 @@ p <- switch(spec$plot_type,
   heatmap      = plot_heatmap(),
   volcano      = plot_volcano(),
   dotplot      = plot_dotplot(),
+  marker_dotplot = plot_marker_dotplot(),
   stop("Unknown plot_type: ", spec$plot_type)
 )
 

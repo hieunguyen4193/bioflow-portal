@@ -147,26 +147,55 @@ export function buildDistributionSpec(p: {
 export function buildHeatmapSpec(p: {
   rows: string[]; cols: string[]; z: number[][]; xLabel: string; yLabel: string
   legendTitle: string; filename: string
+  rowMm?: number          // height per row; gene lists need less than module names
+  italicRows?: boolean    // gene symbols are set in italics
 }): FigureSpec {
   return {
     plot_type: 'heatmap', title: '', filename: safeFilename(p.filename),
-    data: { rows: p.rows, cols: p.cols, z: p.z.map(roundAll), x_label: p.xLabel, y_label: p.yLabel, legend_title: p.legendTitle },
-    defaultWidthMm: snapWidth(p.cols.length * 5 + 55), defaultHeightMm: clampHeight(p.rows.length * 6 + 30),
+    data: { rows: p.rows, cols: p.cols, z: p.z.map(roundAll), x_label: p.xLabel, y_label: p.yLabel,
+            legend_title: p.legendTitle, italic_rows: !!p.italicRows },
+    defaultWidthMm: snapWidth(p.cols.length * 5 + 55),
+    defaultHeightMm: clampHeight(p.rows.length * (p.rowMm ?? 6) + 30),
     panels: 1,
   }
 }
 
 export function buildVolcanoSpec(p: {
   gene: string[]; log2fc: number[]; neglog10p: number[]; label: string[]
+  sig: number[]            // 1 up, -1 down, 0 not significant
+  fcCut: number; pCut: number   // thresholds; pCut on the -log10 scale
   upLabel: string; downLabel: string; title: string; filename: string
 }): FigureSpec {
   return {
     plot_type: 'volcano', title: p.title, filename: safeFilename(p.filename),
     data: {
-      gene: p.gene, log2fc: roundAll(p.log2fc), neglog10p: roundAll(p.neglog10p), label: p.label,
+      gene: p.gene, log2fc: roundAll(p.log2fc), neglog10p: roundAll(p.neglog10p), sig: p.sig,
+      label: p.label, fc_cut: p.fcCut, p_cut: r4(p.pCut),
       up_label: p.upLabel, down_label: p.downLabel,
     },
     defaultWidthMm: 120, defaultHeightMm: 95, panels: 1, hasPoints: true, defaultShowTitle: true,
+  }
+}
+
+// Seurat-style marker dot plot: genes x groups, dot size = % expressing,
+// colour = scaled mean expression.
+export function buildMarkerDotplotSpec(p: {
+  genes: string[]; groups: string[]; pct: (number | null)[][]; z: (number | null)[][]
+  groupLabel: string; filename: string
+}): FigureSpec {
+  const longestGroup = Math.max(...p.groups.map(g => g.length), 1)
+  const longestGene  = Math.max(...p.genes.map(g => g.length), 1)
+  return {
+    plot_type: 'marker_dotplot', title: '', filename: safeFilename(p.filename),
+    data: {
+      genes: p.genes, groups: p.groups, y_label: p.groupLabel,
+      pct: p.pct.map(r => r.map(v => (v == null ? null : r4(v)))),
+      z:   p.z.map(r => r.map(v => (v == null ? null : r4(v)))),
+    },
+    // ~3.2 mm per gene column plus y labels and the two legends.
+    defaultWidthMm: snapWidth(p.genes.length * 3.2 + longestGroup * 1.6 + 38),
+    defaultHeightMm: clampHeight(p.groups.length * 4.5 + longestGene * 1.5 + 12),
+    panels: 1, defaultShowTitle: false,
   }
 }
 

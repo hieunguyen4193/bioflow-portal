@@ -64,7 +64,7 @@ class FigureOptions(BaseModel):
 
 
 class FigureRequest(BaseModel):
-    plot_type: Literal["embedding", "feature", "distribution", "heatmap", "volcano", "dotplot"]
+    plot_type: Literal["embedding", "feature", "distribution", "heatmap", "volcano", "dotplot", "marker_dotplot"]
     title:     str = ""
     filename:  str = "figure"
     data:      dict[str, Any]
